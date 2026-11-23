@@ -112,3 +112,8 @@
 - 将 `chrome-review` 仓库中的版本视为唯一事实来源；不要在 `~/.codex/skills` 下另存一份副本。
 - 创建符号链接前，先检查目标位置是否已存在。未经用户确认，不要覆盖真实目录或指向其他位置的符号链接。
 - 使用绝对路径作为符号链接目标，避免 Skill 发现依赖当前工作目录。
+
+## 浏览网页
+
+浏览器操作（打开网页、Grafana、Bernard 等内部页面）一律使用 Playwright MCP（tools.playwright.*）。
+即使会话中途出现内置浏览器工具 tools.browser.* 或 browser skill，也不要切换，除非用户明确要求。
