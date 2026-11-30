@@ -8,10 +8,12 @@
         "command": [
           "/home/tiger/local/node-24.21.0/bin/node",
           "/home/tiger/local/node-24.21.0/lib/node_modules/@playwright/mcp/cli.js",
-          "--headless",
-          "--executable-path",
-          "/home/tiger/.cache/ms-playwright/chromium-1246/chrome-linux64/chrome"
-        ]
+          "--cdp-endpoint",
+          "http://127.0.0.1:9222"
+        ],
+        "environment": {
+          "PLAYWRIGHT_MCP_OWN_TABS": "1"
+        }
       },
       "remote_fleet": {
         "type": "remote",

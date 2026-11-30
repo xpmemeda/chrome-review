@@ -17,4 +17,5 @@ required = false
 
 [mcp_servers.playwright]
 command = "/home/tiger/local/node-24.21.0/bin/node"
-args = ["/home/tiger/local/node-24.21.0/lib/node_modules/@playwright/mcp/cli.js", "--headless", "--executable-path", "/home/tiger/.cache/ms-playwright/chromium-1246/chrome-linux64/chrome"]
+args = ["/home/tiger/local/node-24.21.0/lib/node_modules/@playwright/mcp/cli.js", "--cdp-endpoint", "http://127.0.0.1:9222"]
+env = { PLAYWRIGHT_MCP_OWN_TABS = "1" }

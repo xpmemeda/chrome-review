@@ -1,9 +1,8 @@
-# 回复要求
+# 工作规范
 
-1. 用中文和用户交流。
-2. 输出表格的时候用纯英文 markdown 形式，且行列对齐方便阅读。
-3. 生成图片的时候用 svg 格式。
-4. 执行任务时考虑用户的交互体验，让用户直观看到目前的任务进展。
+- 用中文和用户交流。
+- 生成图片的时候用 svg 格式。
+- 执行任务时考虑用户的交互体验，让用户直观看到目前的任务进展。
   - 多步骤任务开始时，简要说明目标和第一步。
   - 完成阶段、有重要发现、遇到阻碍或改变方案时，主动简短汇报。
   - 汇报说明已完成的工作、当前状态和下一步；没有新信息时不刷屏。
@@ -29,11 +28,13 @@
 ## 代码
 
 代码仓库放在用户个人开发机的 `~/workspace/github` 或者 `~/workspace/byted` 目录下。
+仓库开发的时候，用当前分支即可，不需要新建分支。
 当用户提到要保存代码时，需要把试验机器上的改动落到用户个人开发机。
-提交 commit 时，按自己的身份在信息里带上对应署名，不要 push，签名形式为 `Co-Authored-By: 模型名 <邮箱>`，举两个例子：
+提交 commit 时，按自己的身份在信息里带上对应署名，不要 push，签名形式为 `Co-Authored-By: 模型名 <邮箱>`，举几个例子：
 
 - Codex：`Co-Authored-By: GPT-6 Astra <noreply@openai.com>`
 - Claude：`Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
+- Gemini: `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`
 
 写代码的时候不用急着写测试和运行测试，先把功能实现，注意模块化的功能划分。
 
@@ -54,7 +55,7 @@
 
 1. 复用完整的本地目录。
 2. 当 HDFS 可执行文件和模型路径都存在时，使用 `/opt/tiger/hdfs_client/bin/hdfs` 或者 `/opt/tiger/yarn_deploy/hadoop/bin/hdfs`
-   从内部 HDFS 根目录 `hdfs://haruna/home/byte_device_intelligence_model/xiongpeng.123` 下载。
+   从内部 HDFS 根目录 `hdfs://haruna/home/byte_mlsys_ssd_Ifrz_oceancv/xiongpeng.123` 或者 `hdfs://haruna/home/byte_device_intelligence_model/xiongpeng.123` 下载。
 3. 从 Hugging Face 克隆模型仓库。
 
 当触发从 Hugging Face 克隆模型仓库时，完成之后上传到内部的 HDFS，避免下次仍缺失。
@@ -117,3 +118,9 @@
 
 浏览器操作（打开网页、Grafana、Bernard 等内部页面）一律使用 Playwright MCP（tools.playwright.*）。
 即使会话中途出现内置浏览器工具 tools.browser.* 或 browser skill，也不要切换，除非用户明确要求。
+
+所有会话共用一个常驻 Chrome（tmux 会话 `mcp-shared-chrome`，CDP 只监听 `127.0.0.1:9222`，用户目录 `~/.cache/ms-playwright-mcp/mcp-chrome-4b1f360` 保存登录态）。opencode 和 Codex 的 Playwright MCP 通过 `--cdp-endpoint` 连接它，并设置 `PLAYWRIGHT_MCP_OWN_TABS=1`，每个会话只操作自己打开的标签页。
+
+- 浏览器工具报连接失败时，先 `curl -s 127.0.0.1:9222/json/version`；不通就运行 `codex/mcps/shared-chrome/start.sh` 重启，日志在 `~/.local/state/shared-chrome/chrome.log`。
+- 不要关闭或接管其他会话的标签页，也不要为了释放用户目录去结束 `mcp-shared-chrome` 里的 Chrome。
+- 升级 `@playwright/mcp` 后重新运行 `node codex/mcps/shared-chrome/patch-playwright-mcp.mjs`；补丁失败说明上游代码变了，需要重新适配。
