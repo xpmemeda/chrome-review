@@ -86,8 +86,7 @@ class Device:
 
 
 class Rendezvous:
-    def __init__(self, name_check: Callable[[str], str | None] | None = None):
-        self.name_check = name_check
+    def __init__(self):
         self.cond = threading.Condition()
         self.devices: dict[str, Device] = {}
         self.httpd: ThreadingHTTPServer | None = None
@@ -174,10 +173,6 @@ class Rendezvous:
         if env_name is not None and not isinstance(env_name, str):
             raise ValueError("env must be a string")
         wait = min(max(float(payload.get("wait", 25)), 0.0), MAX_POLL_WAIT)
-        if self.name_check is not None:
-            problem = self.name_check(name)
-            if problem:
-                raise ConflictError(problem)
 
         now = time.monotonic()
         with self.cond:

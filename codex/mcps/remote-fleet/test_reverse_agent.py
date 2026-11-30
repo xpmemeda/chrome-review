@@ -45,6 +45,16 @@ class ReverseAgentTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(result['running'])
 
+    @unittest.skipIf(os.name == 'nt', 'bash only')
+    def test_network_env_injected_only_on_request(self):
+        state = AgentState([self.root], self.root / 'state2', None, {'REMOTE_FLEET_PROBE': 'on'})
+        self.dispatcher = Dispatcher(state)
+        command = 'printf "%s" "${REMOTE_FLEET_PROBE:-off}"'
+        _, plain = self.request('/v1/exec', {'command': command})
+        _, network = self.request('/v1/exec', {'command': command, 'network': True})
+        self.assertEqual(plain['stdout'], 'off')
+        self.assertEqual(network['stdout'], 'on')
+
     def test_path_boundary(self):
         with self.assertRaises(PermissionError):
             self.dispatcher.state.resolve_path('../outside')

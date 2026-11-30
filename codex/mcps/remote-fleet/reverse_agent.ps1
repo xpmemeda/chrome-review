@@ -21,7 +21,20 @@ $ErrorActionPreference = 'Stop'
 $SelfText = $MyInvocation.MyCommand.ScriptBlock.ToString()
 
 $DefaultServer = 'http://74.211.111.53:18765'
-$EnvProxies = @{ merlin = 'http://sys-proxy-rd-relay.byted.org:8118'; volcano = 'http://100.66.18.103:3128' }
+$MerlinProxy = 'http://sys-proxy-rd-relay.byted.org:8118'
+$MerlinNoProxy = 'localhost,.byted.org,byted.org,.bytedance.net,bytedance.net,.byteintl.net,.tiktok-row.net,.tiktok-row.org,127.0.0.1,127.0.0.0/8,2605::/16'
+$VolcanoProxy = 'http://100.66.18.103:3128'
+$VolcanoNoProxy = 'localhost,127.0.0.1,mirrors.ivolces.com,pypi.org,files.pythonhosted.org,pypi.python.org'
+# Variables injected into commands run with network=true; 'null' injects none.
+# Windows env names are case-insensitive, so the lowercase copies are omitted.
+$NetworkEnvs = @{
+    merlin = @{ HTTP_PROXY = $MerlinProxy; HTTPS_PROXY = $MerlinProxy; NO_PROXY = $MerlinNoProxy }
+    volcano = @{
+        HTTP_PROXY = $VolcanoProxy; HTTPS_PROXY = $VolcanoProxy; NO_PROXY = $VolcanoNoProxy
+        PIP_INDEX_URL = 'https://mirrors.ivolces.com/pypi/simple'
+    }
+}
+$EnvProxies = @{ merlin = $MerlinProxy; volcano = $VolcanoProxy }
 $PollWait = 25
 $MaxBackoff = 30
 
@@ -175,11 +188,7 @@ $Lib = {
         if (-not ($command -is [string]) -or -not $command.Trim()) { throw [ArgumentException]::new('command must be a non-empty string') }
         $cwd = Resolve-AgentPath $S ([string](Get-Field $Body 'cwd' $S.Roots[0])) -MustExist
         if (-not [System.IO.Directory]::Exists($cwd)) { throw [ArgumentException]::new('cwd must be a directory') }
-        $extra = Get-Field $Body 'env' @{}
-        if (-not ($extra -is [System.Collections.IDictionary])) { throw [ArgumentException]::new('env must be an object containing string values') }
-        foreach ($k in @($extra.Keys)) {
-            if (-not ($extra[$k] -is [string])) { throw [ArgumentException]::new('env must be an object containing string values') }
-        }
+        $extra = if (Get-Field $Body 'network' $false) { $S.NetworkEnv } else { @{} }
         return @{ Command = $command; Cwd = $cwd; Env = $extra }
     }
 
@@ -612,6 +621,7 @@ function Start-Agent {
         Name = $Name; Instance = $instance; Server = $Server
         Roots = [string[]]$roots; LogsDir = $logsDir; AuditPath = (Join-Path $StateDir 'audit.jsonl')
         MaxUpload = [long]($MaxUploadGiB * 1GB)
+        NetworkEnv = $(if ($NetworkEnvs.ContainsKey($AgentEnv)) { $NetworkEnvs[$AgentEnv] } else { @{} })
         Jobs = [hashtable]::Synchronized(@{}); PathLocks = [hashtable]::Synchronized(@{}); Lock = (New-Object object)
         ResultClient = (New-HttpClient $proxy 120)
     })

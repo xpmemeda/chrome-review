@@ -5,7 +5,7 @@ description: 用 Playwright MCP 从 Merlin/Seed 的 Bernard 部署页定位 Pod�
 
 # Bernard Remote Agent Bootstrap
 
-为当前运行中的 Bernard/Seed Pod 启动反向连接的 remote-agent；仅操作目标 Pod，不修改推理服务。Agent 主动连接工作 VPS 上的 rendezvous 端口，不监听端口，也不需要登记 IP 或修改 `hosts.toml`。
+为当前运行中的 Bernard/Seed Pod 启动反向连接的 remote-agent；仅操作目标 Pod，不修改推理服务。Agent 主动连接工作 VPS 上的 rendezvous 端口，不监听端口，也不需要登记 IP。
 
 ## 准备
 
@@ -35,12 +35,8 @@ tmux new-session -d -s remote-agent \
 - 下载 `reverse_agent.py` 需要上面的代理；agent 连 VPS 的代理由 `--env` 内置决定，无需另设环境变量。火山机器（hostname 以 `di-` 开头）下载时用 `http://100.66.18.103:3128`，启动加 `--env volcano`。`--env` 必填，只能是 `merlin`、`volcano` 或 `null`（沿用环境变量中的代理，未设置则直连）。
 - 若无 tmux，先在目标 Pod 安装（Debian/Ubuntu：`apt-get update -qq && apt-get install -y tmux`）；安装失败时停止并报告。
 - 若 `remote-agent` tmux 会话已存在，先读会话输出（`tmux capture-pane -pt remote-agent -S -30`），不要重复启动。
-- 输出 `connected to ... as '<设备名>'` 表示注册成功；`registration rejected` 表示设备名被其他在线 agent 或 ssh 主机占用，换名重启。
+- 输出 `connected to ... as '<设备名>'` 表示注册成功；`registration rejected` 表示设备名被其他在线 agent 占用，换名重启。
 - 仓库中的 `scripts/start-remote-agent.sh` 也实现了代理与网络配置识别、tmux 启动和注册检查：`bash start-remote-agent.sh <设备名>`。
-
-## 直连模式（备选）
-
-仅当用户明确要求直连，或工作机器没有公网 IP 时使用：在 Pod 中用 tmux 运行 `python3 direct_agent.py --root /`（同目录下载 `direct_agent.py`，监听 18765），从工作机器验证 `http://[<IPv6>]:18765/v1/health` 后，在工作机器的 `codex/mcps/remote-fleet/hosts.toml` 增加 `backend = "agent"`、`url = "http://[<IPv6>]:18765"`、`root = "/"`、`env = "merlin"` 的主机条目，保留该文件其他改动。
 
 ## 验证
 

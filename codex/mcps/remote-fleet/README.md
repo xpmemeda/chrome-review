@@ -1,21 +1,14 @@
 # remote_fleet
 
-One MCP server, three ways to reach a target machine. Pick by network:
-
-| backend | when | discovery | who connects |
-|---|---|---|---|
-| `ssh` | work machine can SSH to target | `hosts.toml` alias | work → target |
-| `agent` | target reachable, work machine has no public IP | `hosts.toml` url | work → `direct_agent.py` |
-| `reverse` | work machine has a public IP, target is not reachable | self-registration | `reverse_agent.py` → work |
-
-`direct_agent.py` and `reverse_agent.py` are standalone single files (stdlib
-only, Python 3.8+) that serve the same agent API; `client.py` is a CLI for a
-direct agent.
+One MCP server for machines that dial in. Each target runs `reverse_agent.py`
+(standalone single file, stdlib only, Python 3.8+; `reverse_agent.ps1` is a
+PowerShell port for Windows), which registers itself with the rendezvous on
+the work machine, so targets need no inbound connectivity and there is no
+host list to maintain.
 
 ```
-reverse_agent.py <name> ── long poll ──▶ rendezvous [::]:18765 (public) ┐
-direct_agent.py :18765  ◀── HTTP ──────────────────────────────────────┤ mcp_server.py
-ssh target              ◀── ssh ───────────────────────────────────────┘ 127.0.0.1:18766/mcp ◀── Codex / Claude
+reverse_agent.py <name> ── long poll ──▶ rendezvous [::]:18765 (public)
+                                         mcp_server.py 127.0.0.1:18766/mcp ◀── Codex / Claude
 ```
 
 ## 1. Run the MCP server on the work machine
@@ -26,10 +19,8 @@ python3 mcp_server.py               # MCP on 127.0.0.1:18766, rendezvous on [::]
 ```
 
 Options: `--host/--port` for the MCP endpoint, `--rendezvous-host/--rendezvous-port`
-for the reverse-agent listener (`::` accepts both IPv6 and IPv4 clients;
-`--rendezvous-port 0` disables reverse agents, e.g. on a machine without a
-public IP). Open only the rendezvous port in the firewall; keep the MCP port
-local.
+for the reverse-agent listener (`::` accepts both IPv6 and IPv4 clients).
+Open only the rendezvous port in the firewall; keep the MCP port local.
 
 A systemd unit keeps it running:
 
@@ -97,9 +88,10 @@ python3 reverse_agent.py my-box --env merlin
 - `--root` is repeatable and defaults to `/`. Command working directories and
   file transfers are confined to the roots; the first root is the host's
   default directory.
-- `--env` is required: `merlin`, `volcano` or `null` (no env), naming an
-  `[envs.<name>]` table in the VPS's
-  `hosts.toml`; it is injected when a tool is called with `network=true`.
+- `--env` is required: `merlin`, `volcano` or `null` (no env). The proxy
+  variables for each env are built into the agent (`NETWORK_ENVS` in
+  `reverse_agent.py`, `$NetworkEnvs` in `reverse_agent.ps1`) and injected into
+  commands and jobs only when a tool is called with `network=true`.
 - `--env` also picks the proxy used to dial the VPS: merlin uses
   `sys-proxy-rd-relay.byted.org:8118`, volcano `100.66.18.103:3128`, and
   null follows `HTTP(S)_PROXY` from the environment (direct if unset). The
@@ -115,9 +107,8 @@ Liveness and naming:
 - A device is offline once it has no poll in flight for 15 s. Its queued and
   in-flight requests then fail immediately instead of waiting for timeouts.
 - A second agent cannot take a name while the first is online (it keeps
-  retrying and logs who holds the name). Names that collide with an ssh host
-  or direct agent in `hosts.toml` are rejected the same way.
-- Offline devices stay in `list_hosts` (as `backend: reverse`) for 24 hours.
+  retrying and logs who holds the name).
+- Offline devices stay in `list_hosts` (with `online: false`) for 24 hours.
 - If the MCP server restarts, agents re-register automatically. Background
   jobs live in the agent process, so `job_ref`s survive an MCP restart but not
   an agent restart. Jobs themselves run in their own session and outlive the
@@ -127,58 +118,7 @@ There is no authentication: anyone who can reach the rendezvous port can
 register a name and receive the requests sent to it. They cannot send
 commands, because the MCP endpoint only listens on localhost.
 
-Job logs and an audit trail are written under `~/.local/state/dev-agent/`.
-
-## 3. Direct agent (`direct_agent.py`)
-
-On the target machine:
-
-```bash
-python3 direct_agent.py                 # listens on [::]:18765, roots default to /
-```
-
-Options: `--host`, `--port`, repeatable `--root`, `--max-upload-gib`,
-`--tls-cert/--tls-key`. There is no authentication; restrict the port with a
-firewall. Then register it on the work machine:
-
-```toml
-[hosts.dev_agent]
-backend = "agent"
-url = "http://[2408:xxxx:xxxx::1234]:18765"
-root = "/"           # must be one of the agent's roots or below one
-env = "merlin"
-# proxy = "host:port"   # HTTP proxy to reach the agent; direct by default
-# insecure = true       # skip TLS verification for a self-signed cert
-```
-
-`client.py` talks to a direct agent without MCP:
-
-```bash
-export DEV_AGENT_URL='http://[2408:xxxx:xxxx::1234]:18765'
-python3 client.py health
-python3 client.py exec -- nvidia-smi
-python3 client.py start -- 'python serve.py'; python3 client.py logs --follow JOB_ID
-python3 client.py upload ./a.py /root/a.py; python3 client.py download /root/out.json ./out.json
-```
-
-## 4. ssh hosts and envs
-
-```toml
-[envs.merlin]
-HTTPS_PROXY = "http://proxy.example:8118"
-
-[hosts.dev_ssh]
-backend = "ssh"
-ssh_alias = "dev-box"      # defaults to the table name
-root = "/"
-env = "merlin"             # optional; env_overrides replaces single keys
-```
-
-`env` (ssh/agent hosts) and `--env` (reverse agents) select an `[envs.<name>]`
-table that is injected when a tool runs with `network=true`. Changes to
-`hosts.toml` are picked up before the next tool call.
-
-Both agents print each exec, job and file transfer to the console and keep an
+The agent prints each exec, job and file transfer to the console and keeps an
 audit trail and job logs under `~/.local/state/dev-agent/`.
 
 ## Tools

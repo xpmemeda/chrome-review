@@ -4,7 +4,6 @@
 Run ``python3 reverse_agent.py <device-name>`` on the target machine. The
 agent dials the remote_fleet rendezvous on the work machine with HTTP long
 polling, so the target machine does not need to accept inbound connections.
-For targets the work machine can reach directly, use direct_agent.py instead.
 Each request received over the poll channel runs in its own thread.
 """
 
@@ -37,13 +36,38 @@ MAX_DOWNLOAD_CHUNK = 16 * 1024 * 1024
 POLL_WAIT = 25
 RESULT_RETRIES = 5
 DEFAULT_SERVER = "http://74.211.111.53:18765"
-# Names of [envs.<name>] tables in the MCP server's hosts.toml; "null" = none.
-ENV_CHOICES = ("merlin", "volcano", "null")
-# HTTP proxy used to reach the rendezvous from each env's network.
-ENV_PROXIES = {
-    "merlin": "http://sys-proxy-rd-relay.byted.org:8118",
-    "volcano": "http://100.66.18.103:3128",
+MERLIN_PROXY = "http://sys-proxy-rd-relay.byted.org:8118"
+MERLIN_NO_PROXY = (
+    "localhost,.byted.org,byted.org,.bytedance.net,bytedance.net,.byteintl.net,"
+    ".tiktok-row.net,.tiktok-row.org,127.0.0.1,127.0.0.0/8,2605::/16"
+)
+VOLCANO_PROXY = "http://100.66.18.103:3128"
+VOLCANO_NO_PROXY = (
+    "localhost,127.0.0.1,mirrors.ivolces.com,pypi.org,files.pythonhosted.org,pypi.python.org"
+)
+# Variables injected into commands run with network=true; "null" injects none.
+NETWORK_ENVS: dict[str, dict[str, str]] = {
+    "merlin": {
+        "HTTP_PROXY": MERLIN_PROXY,
+        "http_proxy": MERLIN_PROXY,
+        "HTTPS_PROXY": MERLIN_PROXY,
+        "https_proxy": MERLIN_PROXY,
+        "NO_PROXY": MERLIN_NO_PROXY,
+        "no_proxy": MERLIN_NO_PROXY,
+    },
+    "volcano": {
+        "HTTP_PROXY": VOLCANO_PROXY,
+        "http_proxy": VOLCANO_PROXY,
+        "HTTPS_PROXY": VOLCANO_PROXY,
+        "https_proxy": VOLCANO_PROXY,
+        "NO_PROXY": VOLCANO_NO_PROXY,
+        "no_proxy": VOLCANO_NO_PROXY,
+        "PIP_INDEX_URL": "https://mirrors.ivolces.com/pypi/simple",
+    },
 }
+ENV_CHOICES = (*NETWORK_ENVS, "null")
+# HTTP proxy used to reach the rendezvous from each env's network.
+ENV_PROXIES = {"merlin": MERLIN_PROXY, "volcano": VOLCANO_PROXY}
 MAX_BACKOFF = 30
 
 
@@ -99,8 +123,10 @@ class AgentState:
         roots: list[Path],
         state_dir: Path,
         max_upload: int | None,
+        network_env: dict[str, str] | None = None,
     ):
         self.roots = [path.expanduser().resolve() for path in roots]
+        self.network_env = dict(network_env or {})
         self.state_dir = state_dir.expanduser().resolve()
         self.logs_dir = self.state_dir / "jobs"
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -232,13 +258,9 @@ class Dispatcher:
         cwd = self.state.resolve_path(body.get("cwd") or str(self.state.roots[0]), must_exist=True)
         if not cwd.is_dir():
             raise ValueError("cwd must be a directory")
-        extra_env = body.get("env") or {}
-        if not isinstance(extra_env, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) for k, v in extra_env.items()
-        ):
-            raise ValueError("env must be an object containing string values")
         env = os.environ.copy()
-        env.update(extra_env)
+        if body.get("network"):
+            env.update(self.state.network_env)
         return command, cwd, env
 
     def _exec(self, body: dict) -> Response:
@@ -657,7 +679,9 @@ def main() -> None:
     args = parse_args()
     roots = [Path(value) for value in args.root] or [Path.home() if os.name == "nt" else Path("/")]
     max_upload = int(args.max_upload_gib * 1024**3) if args.max_upload_gib else None
-    state = AgentState(roots, Path(args.state_dir), max_upload)
+    state = AgentState(
+        roots, Path(args.state_dir), max_upload, NETWORK_ENVS.get(args.env)
+    )
     proxy = ENV_PROXIES.get(args.env)
     env = None if args.env == "null" else args.env
     connector = Connector(args.server, args.name, Dispatcher(state), env, proxy)
