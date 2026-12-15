@@ -2,20 +2,24 @@
 
 TRAE_DIR="$HOME/.trae"
 
-LinkFile() {
+# Seed a local copy instead of a symlink: tools such as devbox-snapshot add
+# hooks to ~/.trae/traecli.yaml, and through a symlink they would edit the repo.
+# An existing regular file is left alone so those local edits survive.
+CopyFileOnce() {
     local source_path="$1"
     local target_path="$2"
 
-    if [ -L "$target_path" ] && [ "$(readlink "$target_path")" = "$source_path" ]; then
+    if [ -f "$target_path" ] && [ ! -L "$target_path" ]; then
         return
     fi
 
-    if [ -e "$target_path" ] || [ -L "$target_path" ]; then
-        mv "$target_path" "$target_path.bak"
+    # An old symlink is replaced by a copy of what it pointed to.
+    if [ -L "$target_path" ] && [ -f "$target_path" ]; then
+        cp --remove-destination "$(readlink -f "$target_path")" "$target_path"
+    else
+        cp --remove-destination "$source_path" "$target_path"
     fi
-
-    ln -s "$source_path" "$target_path"
 }
 
 mkdir -p "$TRAE_DIR"
-LinkFile "$SCRIPT_DIR/traecli.yaml" "$TRAE_DIR/traecli.yaml"
+CopyFileOnce "$SCRIPT_DIR/traecli.yaml" "$TRAE_DIR/traecli.yaml"
