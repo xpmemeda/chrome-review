@@ -1,150 +1,137 @@
-# Remote development agent
+# remote_fleet
 
-This directory contains a small HTTP agent for development
-machines that are reachable from a Mac but cannot be accessed with SSH. It uses
-only the Python standard library.
+One MCP server for machines that dial in. Each target runs `reverse_agent.py`
+(standalone single file, stdlib only, Python 3.8+; `reverse_agent.ps1` is a
+PowerShell port for Windows), which registers itself with the rendezvous on
+the work machine, so targets need no inbound connectivity and there is no
+host list to maintain.
 
-## 1. Start the agent on the development machine
-
-On the development machine:
-
-```bash
-python3 agent.py \
-  --root ~/workspace \
-  --root ~/workspace/models
+```
+reverse_agent.py <name> ── long poll ──▶ rendezvous [::]:18765 (public)
+                                         mcp_server.py 127.0.0.1:18766/mcp ◀── Codex / Claude
 ```
 
-The agent listens on all IPv6 interfaces (`::`) using the fixed port `18765`.
-To bind one specific address, pass `--host '<ipv6-address>'`. To use IPv4
-instead, pass `--host 0.0.0.0`.
-
-`--root` is repeatable. Commands may only use a working directory below an
-allowed root, and file uploads/downloads are confined to those roots. Relative
-paths are resolved below the first root.
-
-Find the machine IP with `hostname -I` or the company's machine information
-page. Ensure the host firewall only permits the Mac or trusted office network.
-
-The agent intentionally has no authentication. Anyone who can reach port
-`18765` can execute commands with the permissions of the agent process. Use it
-only on a disposable debugging machine and restrict inbound access with the
-host firewall. TLS can encrypt traffic but does not add authentication here.
-
-## 2. Use it from the Mac
+## 1. Run the MCP server on the work machine
 
 ```bash
-export DEV_AGENT_URL='http://[2408:xxxx:xxxx::1234]:18765'
-
-python3 client.py health
-python3 client.py exec --cwd /home/user/workspace -- nvidia-smi
-python3 client.py upload ./server.py /home/user/workspace/server.py
-python3 client.py download /home/user/workspace/result.json ./result.json
+python3 -m pip install "mcp<2"       # Python 3.11+; v2 renamed FastMCP
+python3 mcp_server.py               # MCP on 127.0.0.1:18766, rendezvous on [::]:18765
 ```
 
-Multiple command arguments are shell-quoted by the client before being sent to
-the agent, so argument boundaries are preserved. For commands that intentionally
-use shell syntax such as pipes or redirections, pass the complete command as one
-quoted argument.
+Options: `--host/--port` for the MCP endpoint, `--rendezvous-host/--rendezvous-port`
+for the reverse-agent listener (`::` accepts both IPv6 and IPv4 clients).
+Open only the rendezvous port in the firewall; keep the MCP port local.
 
-Start and manage a long-running service:
+A systemd unit keeps it running:
 
-```bash
-python3 client.py start --cwd /home/user/workspace -- \
-  'CUDA_VISIBLE_DEVICES=0 python flask-diffsynth.py --model /models/FLUX.2'
+```ini
+# /etc/systemd/system/remote-fleet.service
+[Unit]
+Description=remote_fleet MCP server
+After=network-online.target
 
-python3 client.py status JOB_ID
-python3 client.py logs --follow JOB_ID
-python3 client.py stop JOB_ID
-```
+[Service]
+WorkingDirectory=/path/to/chrome-review/codex/mcps/remote-fleet
+ExecStart=/usr/bin/python3 mcp_server.py
+Restart=always
+RestartSec=3
 
-The agent writes job logs and an audit trail under
-`~/.local/state/dev-agent/`. Background jobs live only in the agent process's
-in-memory registry, so keep the agent running while managing them.
-
-## 3. Unified MCP server
-
-`mcp_server.py` presents SSH and HTTP-agent machines through one local MCP
-server. Each machine is declared in a TOML registry. The preferred `ssh`
-backend uses an explicit hostname, user, port, local identity file, and
-known-hosts file. The legacy `ssh_archive` backend reads an SSH config and
-private key from a zip archive, expands it into a process-private temporary
-directory, and removes it when the MCP process exits. Both SSH backends can
-connect through an HTTP CONNECT proxy.
-
-To register a machine running `agent.py`, add an `agent` entry. Its `root`
-must be one of the roots allowed by the agent (or a directory below one):
-
-```toml
-[hosts.dev_agent]
-backend = "agent"
-url = "http://[2408:xxxx:xxxx::1234]:18765"
-root = "/home/user/workspace"
-```
-
-For HTTPS with a development certificate, `insecure = true` disables
-certificate verification. Do not use it for a trusted production endpoint.
-Agent connections are direct by default; set `proxy = "host:port"` when an
-HTTP proxy is required.
-The agent backend supports the same health, command, job, log, stop, upload,
-and download MCP tools as the SSH backends. Agent jobs remain addressable only
-while the same `agent.py` process is running.
-
-MCP file transfers are asynchronous. `download_file` and `upload_file` return a
-`transfer_ref` immediately; poll it with `transfer_status`, or request
-cancellation with `stop_transfer`. Use `resume_transfer` after cancellation,
-failure, or an MCP process restart; it creates a new transfer reference and
-continues from the preserved partial file. Transfers have no overall timeout,
-but each chunk request has a bounded timeout so a stalled connection can be
-stopped or retried. Transfers use 8 MiB chunks instead of loading the whole file into MCP memory. Data is written
-to `<destination>.partial`. A later call with the same source and destination
-verifies that partial file against the source prefix and resumes at its current
-size. Once complete, remote/local size and SHA-256 are verified before an
-atomic rename to the requested destination. Existing destinations are not
-overwritten unless `overwrite=true` is passed explicitly. An optional
-`expected_sha256` rejects the transfer before finalization when the selected
-source artifact is not the expected one.
-Only one active transfer may write a given destination in an MCP process. The
-agent also serializes writes to each partial path. The agent has no upload-size
-limit by default; set `--max-upload-gib` to a positive value to configure one.
-The standalone `client.py upload` and `client.py download` commands use the
-same chunk and partial-file protocol.
-
-```bash
-python3 -m pip install -r requirements-mcp.txt
-python3 mcp_server.py --check-host xzb
+[Install]
+WantedBy=multi-user.target
 ```
 
 Register it with Codex:
 
 ```toml
 [mcp_servers.remote_fleet]
-command = "/usr/bin/python3"
-args = [
-  "/absolute/path/to/mcp_server.py",
-  "--config",
-  "/absolute/path/to/hosts.toml",
-]
-cwd = "/absolute/path/to/remote-agent"
+url = "http://127.0.0.1:18766/mcp"
 startup_timeout_sec = 10
 tool_timeout_sec = 300
-enabled = true
-required = false
 ```
 
-The MCP tools cover discovery, health checks, short commands, persistent jobs,
-incremental logs, stopping jobs, and resumable asynchronous file transfer. Set `network=true`
-for a command or job when the host's configured proxy environment is needed.
-The host's `root` is both the default command working directory and the file
-transfer boundary. File transfers have no configured size or suffix limit.
-Changes to `hosts.toml` are detected before the next tool call. The server
-reloads the registry and clears cached SSH sessions automatically, so host
-changes do not require an MCP restart.
+or Claude Code: `claude mcp add --transport http remote_fleet http://127.0.0.1:18766/mcp`.
 
-## Security boundaries
+## 2. Reverse agent (`reverse_agent.py`)
 
-- Run the agent as an unprivileged user; never run it with `sudo`.
-- Restrict `--root` to the smallest useful directories.
-- Restrict inbound access with the host firewall.
-- The agent intentionally supports arbitrary shell commands for automation.
-  Anyone who can connect to its port has the same effective permissions as the
-  agent user.
+### Windows 原生运行
+
+安装 Python 3.10 或更新版本，在 PowerShell 中运行本地脚本：
+
+```powershell
+py -3 reverse_agent.py windows-pc --env null --root C:/ --root D:/
+```
+
+只填写实际存在且需要访问的盘符。不传 `--root` 时，Windows 默认使用用户主目录；Linux 仍默认 `/`。
+Windows 优先使用 PowerShell 7 (`pwsh.exe`)，否则使用系统 Windows PowerShell；Linux 保持 `/bin/bash -lc`。
+Windows 请求中的 `command` 应使用 PowerShell 语法，`cwd` 使用 Windows 路径。
+PowerShell 使用无配置、非交互模式，输出设为 UTF-8；旧式程序如果自行输出其他编码，仍可能出现乱码。
+Windows 停止任务和执行超时使用 `taskkill /T /F` 强制结束进程树，不提供 Unix 的 SIGTERM 优雅退出语义。
+如果父进程已退出或子进程已脱离进程树，不能保证清理该子进程。
+`--env null` 沿用代理环境变量，未设置则直连。诊断权限由启动 agent 的 Windows 用户决定。
+`--root` 限制文件接口及命令工作目录，不是 shell 沙箱。关闭终端会影响 agent 的持续运行。
+
+回归验证（Linux 使用 `python3`，Windows 使用 `py -3`）：
+
+```text
+python3 -m unittest test_reverse_agent.py -v
+```
+
+On the target machine:
+
+```bash
+python3 reverse_agent.py my-box --env merlin
+```
+
+- The name (`[A-Za-z0-9][A-Za-z0-9_.-]*`, up to 64 chars) is the `host` used in
+  MCP tools. The rendezvous defaults to `http://74.211.111.53:18765`;
+  override it with `--server` or `REMOTE_FLEET_SERVER`.
+- `--root` is repeatable and defaults to `/`. Command working directories and
+  file transfers are confined to the roots; the first root is the host's
+  default directory.
+- `--env` is required: `merlin`, `volcano` or `null` (no env). The proxy
+  variables for each env are built into the agent (`NETWORK_ENVS` in
+  `reverse_agent.py`, `$NetworkEnvs` in `reverse_agent.ps1`) and injected into
+  commands and jobs only when a tool is called with `network=true`.
+- `--env` also picks the proxy used to dial the VPS: merlin uses
+  `sys-proxy-rd-relay.byted.org:8118`, volcano `100.66.18.103:3128`, and
+  null follows `HTTP(S)_PROXY` from the environment (direct if unset). The
+  proxy is not exported to commands the agent runs.
+
+The agent long-polls `POST /v1/agents/poll`; each request it receives runs in
+its own thread and its response is returned with `POST /v1/agents/result`, so
+any number of commands, jobs and transfers can run concurrently. When the
+connection drops it reconnects with exponential backoff (max 30 s).
+
+Liveness and naming:
+
+- A device is offline once it has no poll in flight for 15 s. Its queued and
+  in-flight requests then fail immediately instead of waiting for timeouts.
+- A second agent cannot take a name while the first is online (it keeps
+  retrying and logs who holds the name).
+- Offline devices stay in `list_hosts` (with `online: false`) for 24 hours.
+- If the MCP server restarts, agents re-register automatically. Background
+  jobs live in the agent process, so `job_ref`s survive an MCP restart but not
+  an agent restart. Jobs themselves run in their own session and outlive the
+  agent.
+
+There is no authentication: anyone who can reach the rendezvous port can
+register a name and receive the requests sent to it. They cannot send
+commands, because the MCP endpoint only listens on localhost.
+
+The agent prints each exec, job and file transfer to the console and keeps an
+audit trail and job logs under `~/.local/state/dev-agent/`.
+
+## Tools
+
+`list_hosts`, `health`, `inspect_host`, `exec`, `start_job`, `job_status`,
+`job_logs`, `stop_job`, `download_file`, `upload_file`, `transfer_status`,
+`stop_transfer`, `resume_transfer`.
+
+File transfers are asynchronous and resumable. `download_file`/`upload_file`
+return a `transfer_ref`; poll it with `transfer_status`, cancel with
+`stop_transfer`, and continue after cancellation, failure or an MCP restart
+with `resume_transfer`. Data moves in 8 MiB chunks into
+`<destination>.partial`, which is verified against the source prefix before
+resuming. On completion size and SHA-256 are checked before an atomic rename.
+Existing destinations are only replaced with `overwrite=true`; an optional
+`expected_sha256` guards against the wrong source.

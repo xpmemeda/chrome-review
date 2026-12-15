@@ -1,0 +1,4 @@
+interface:
+  display_name: "大模型推理 Roofline 吞吐建模"
+  short_description: "估算 Prefill/Decode 理论 TPS、QPS 上限与 MBU"
+  default_prompt: "使用 $llm-roofline-throughput 基于模型 config、源码与硬件参数计算 Prefill 和 Decode 的 Roofline 理论吞吐并定位瓶颈。"
